@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# Modelos, audios y cachés generados
+models/
+outputs/
+tmp/
+*.wav
+*.mp3
+*.ogg
+*.flac
+*.zip
+*.onnx
+*.onnx.json
+*.safetensors
+*.pt
+.cache/
+.huggingface/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Sistema operativo
+.DS_Store
+Thumbs.db

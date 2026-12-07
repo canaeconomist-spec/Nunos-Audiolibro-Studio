@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>__BOOK_TITLE__ — Audiolibro</title>
+  <style>
+    :root {
+      --bg: #0f1117;
+      --surface: #181c26;
+      --surface-2: #222736;
+      --text: #f3f4f8;
+      --muted: #9ca3b8;
+      --accent: #d4a562;
+      --accent-soft: rgba(212, 165, 98, 0.16);
+      --border: rgba(255, 255, 255, 0.08);
+      --radius: 16px;
+    }
+    [data-theme="light"] {
+      --bg: #f6f4ef;
+      --surface: #ffffff;
+      --surface-2: #efebe3;
+      --text: #1c1a17;
+      --muted: #665f55;
+      --accent: #9a6926;
+      --accent-soft: rgba(154, 105, 38, 0.12);
+      --border: rgba(28, 26, 23, 0.1);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      min-height: 100vh;
+    }
+    .wrap {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 24px 16px 48px;
+    }
+    .topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 20px;
+      gap: 12px;
+    }
+    .brand {
+      font-size: 0.82rem;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--accent);
+      font-weight: 700;
+    }
+    .theme-btn {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 7px 14px;
+      font-size: 0.82rem;
+      cursor: pointer;
+    }
+    .hero {
+      display: grid;
+      grid-template-columns: 200px 1fr;
+      gap: 24px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 22px;
+      align-items: center;
+      margin-bottom: 20px;
+    }
+    .cover {
+      width: 200px;
+      aspect-ratio: 2 / 3;
+      border-radius: 12px;
+      object-fit: cover;
+      background: var(--surface-2);
+      box-shadow: 0 14px 30px rgba(0, 0, 0, 0.35);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--muted);
+      font-size: 0.85rem;
+      text-align: center;
+      padding: 12px;
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: clamp(1.4rem, 3vw, 2rem);
+      line-height: 1.2;
+    }
+    .author {
+      margin: 0 0 14px;
+      color: var(--muted);
+      font-size: 1rem;
+    }
+    .meta-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+    .pill {
+      background: var(--accent-soft);
+      color: var(--accent);
+      padding: 4px 11px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 600;
+    }
+    .player-card {
+      background: var(--surface-2);
+      border-radius: 14px;
+      padding: 16px;
+    }
+    .now-playing {
+      font-size: 0.9rem;
+      font-weight: 600;
+      margin-bottom: 10px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .progress-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .time {
+      font-variant-numeric: tabular-nums;
+      font-size: 0.8rem;
+      color: var(--muted);
+      min-width: 44px;
+    }
+    input[type="range"] {
+      flex: 1;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .btn-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    button.ctrl {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 9px 13px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.ctrl.primary {
+      background: var(--accent);
+      color: #12100d;
+      border-color: transparent;
+      padding: 10px 20px;
+    }
+    select.ctrl {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 10px;
+      font-size: 0.84rem;
+    }
+    .playlist {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+    .playlist-head {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-weight: 700;
+      font-size: 0.95rem;
+    }
+    .track {
+      display: grid;
+      grid-template-columns: 36px 1fr auto;
+      gap: 12px;
+      align-items: center;
+      padding: 13px 18px;
+      border-bottom: 1px solid var(--border);
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+    .track:last-child { border-bottom: none; }
+    .track:hover { background: var(--surface-2); }
+    .track.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-weight: 600;
+    }
+    .track-num {
+      font-variant-numeric: tabular-nums;
+      color: var(--muted);
+      font-size: 0.86rem;
+    }
+    .track.active .track-num { color: var(--accent); }
+    .track-dur {
+      font-variant-numeric: tabular-nums;
+      color: var(--muted);
+      font-size: 0.84rem;
+    }
+    footer {
+      margin-top: 22px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.8rem;
+    }
+    @media (max-width: 680px) {
+      .hero {
+        grid-template-columns: 1fr;
+        text-align: center;
+      }
+      .cover {
+        margin: 0 auto;
+        width: 170px;
+      }
+      .meta-pills, .controls { justify-content: center; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="topbar">
+      <div class="brand" id="brandLabel">NUNOS EDITORIAL · AUDIOLIBRO</div>
+      <button class="theme-btn" id="themeToggle" type="button">Cambiar tema</button>
+    </div>
+
+    <section class="hero">
+      <div id="coverBox"></div>
+      <div>
+        <h1 id="bookTitle">Audiolibro</h1>
+        <p class="author" id="bookAuthor"></p>
+        <div class="meta-pills">
+          <span class="pill" id="trackCountPill">0 capítulos</span>
+          <span class="pill" id="totalDurPill">00:00</span>
+          <span class="pill">Offline HTML5 · 192 kbps</span>
+        </div>
+
+        <div class="player-card">
+          <div class="now-playing" id="nowPlaying">Selecciona un capítulo para comenzar</div>
+          <div class="progress-row">
+            <span class="time" id="curTime">00:00</span>
+            <input id="seekBar" type="range" min="0" max="100" value="0" step="0.5" aria-label="Progreso" />
+            <span class="time" id="durTime">00:00</span>
+          </div>
+          <div class="controls">
+            <div class="btn-group">
+              <button class="ctrl" id="prevBtn" type="button" title="Capítulo anterior">⏮</button>
+              <button class="ctrl" id="back15Btn" type="button" title="Retroceder 15 s">-15s</button>
+              <button class="ctrl primary" id="playBtn" type="button">▶ Reproducir</button>
+              <button class="ctrl" id="fwd30Btn" type="button" title="Adelantar 30 s">+30s</button>
+              <button class="ctrl" id="nextBtn" type="button" title="Siguiente capítulo">⏭</button>
+            </div>
+            <div class="btn-group">
+              <select class="ctrl" id="speedSel" title="Velocidad">
+                <option value="0.85">0.85x</option>
+                <option value="1" selected>1.0x</option>
+                <option value="1.15">1.15x</option>
+                <option value="1.25">1.25x</option>
+                <option value="1.5">1.5x</option>
+              </select>
+              <select class="ctrl" id="sleepSel" title="Temporizador de sueño">
+                <option value="0">Sin temporizador</option>
+                <option value="15">Dormir 15 min</option>
+                <option value="30">Dormir 30 min</option>
+                <option value="60">Dormir 60 min</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="playlist">
+      <div class="playlist-head">
+        <span>Capítulos</span>
+        <span id="sleepStatus" style="font-weight:400; color:var(--muted); font-size:0.82rem;">Progreso guardado automáticamente</span>
+      </div>
+      <div id="trackList"></div>
+    </section>
+
+    <footer>
+      Producido con Nunos Audiolibro Studio · Reproductor offline compatible con móvil, tablet y PC
+    </footer>
+  </div>
+
+  <audio id="audio" preload="metadata"></audio>
+
+  <script>
+    const AUDIOBOOK_DATA = __AUDIOBOOK_JSON__;
+
+    const audio = document.getElementById("audio");
+    const playBtn = document.getElementById("playBtn");
+    const seekBar = document.getElementById("seekBar");
+    const curTime = document.getElementById("curTime");
+    const durTime = document.getElementById("durTime");
+    const nowPlaying = document.getElementById("nowPlaying");
+    const trackListEl = document.getElementById("trackList");
+    const speedSel = document.getElementById("speedSel");
+    const sleepSel = document.getElementById("sleepSel");
+    const sleepStatus = document.getElementById("sleepStatus");
+
+    const storageKey = "nunos_audiobook_" + (AUDIOBOOK_DATA.title || "default").toLowerCase().replace(/[^a-z0-9]+/g, "_");
+    let currentIndex = 0;
+    let sleepTimerId = null;
+
+    function fmt(sec) {
+      if (!isFinite(sec) || sec < 0) return "00:00";
+      const s = Math.floor(sec);
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const r = s % 60;
+      const pad = n => String(n).padStart(2, "0");
+      return h > 0 ? `${pad(h)}:${pad(m)}:${pad(r)}` : `${pad(m)}:${pad(r)}`;
+    }
+
+    function initMetadata() {
+      document.title = `${AUDIOBOOK_DATA.title} — Audiolibro`;
+      document.getElementById("brandLabel").textContent = `${(AUDIOBOOK_DATA.brand || "Nunos Editorial").toUpperCase()} · AUDIOLIBRO`;
+      document.getElementById("bookTitle").textContent = AUDIOBOOK_DATA.title;
+      document.getElementById("bookAuthor").textContent = AUDIOBOOK_DATA.author ? `Por ${AUDIOBOOK_DATA.author}` : "";
+      document.getElementById("trackCountPill").textContent = `${AUDIOBOOK_DATA.tracks.length} capítulos`;
+      document.getElementById("totalDurPill").textContent = fmt(AUDIOBOOK_DATA.total_duration_sec || 0);
+
+      const coverBox = document.getElementById("coverBox");
+      if (AUDIOBOOK_DATA.cover) {
+        const img = document.createElement("img");
+        img.className = "cover";
+        img.src = AUDIOBOOK_DATA.cover;
+        img.alt = AUDIOBOOK_DATA.title;
+        coverBox.replaceWith(img);
+      } else {
+        coverBox.className = "cover";
+        coverBox.textContent = AUDIOBOOK_DATA.title;
+      }
+    }
+
+    function renderTracks() {
+      trackListEl.innerHTML = "";
+      AUDIOBOOK_DATA.tracks.forEach((tr, idx) => {
+        const row = document.createElement("div");
+        row.className = "track" + (idx === currentIndex ? " active" : "");
+        row.innerHTML = `
+          <span class="track-num">${String(tr.index).padStart(2, "0")}</span>
+          <span>${tr.title}</span>
+          <span class="track-dur">${fmt(tr.duration_sec)}</span>
+        `;
+        row.addEventListener("click", () => loadTrack(idx, true));
+        trackListEl.appendChild(row);
+      });
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(storageKey, JSON.stringify({
+          index: currentIndex,
+          time: audio.currentTime || 0,
+          speed: audio.playbackRate || 1
+        }));
+      } catch (_) {}
+    }
+
+    function loadTrack(idx, autoplay = false, seekTo = 0) {
+      if (!AUDIOBOOK_DATA.tracks.length) return;
+      currentIndex = Math.max(0, Math.min(AUDIOBOOK_DATA.tracks.length - 1, idx));
+      const tr = AUDIOBOOK_DATA.tracks[currentIndex];
+      audio.src = tr.file;
+      audio.playbackRate = parseFloat(speedSel.value || "1");
+      nowPlaying.textContent = `${String(tr.index).padStart(2, "0")}. ${tr.title}`;
+      renderTracks();
+
+      const onMeta = () => {
+        if (seekTo > 0 && seekTo < (audio.duration || Infinity)) {
+          audio.currentTime = seekTo;
+        }
+        durTime.textContent = fmt(audio.duration || tr.duration_sec);
+        audio.removeEventListener("loadedmetadata", onMeta);
+      };
+      audio.addEventListener("loadedmetadata", onMeta);
+
+      if (autoplay) {
+        audio.play().catch(() => {});
+      }
+      saveState();
+    }
+
+    playBtn.addEventListener("click", () => {
+      if (audio.paused) {
+        audio.play().catch(() => {});
+      } else {
+        audio.pause();
+      }
+    });
+    document.getElementById("prevBtn").addEventListener("click", () => loadTrack(currentIndex - 1, true));
+    document.getElementById("nextBtn").addEventListener("click", () => loadTrack(currentIndex + 1, true));
+    document.getElementById("back15Btn").addEventListener("click", () => {
+      audio.currentTime = Math.max(0, (audio.currentTime || 0) - 15);
+    });
+    document.getElementById("fwd30Btn").addEventListener("click", () => {
+      audio.currentTime = Math.min(audio.duration || 0, (audio.currentTime || 0) + 30);
+    });
+    speedSel.addEventListener("change", () => {
+      audio.playbackRate = parseFloat(speedSel.value || "1");
+      saveState();
+    });
+    sleepSel.addEventListener("change", () => {
+      if (sleepTimerId) clearTimeout(sleepTimerId);
+      const mins = parseInt(sleepSel.value || "0", 10);
+      if (mins > 0) {
+        sleepStatus.textContent = `Se pausará en ${mins} min`;
+        sleepTimerId = setTimeout(() => {
+          audio.pause();
+          sleepSel.value = "0";
+          sleepStatus.textContent = "Temporizador finalizado";
+        }, mins * 60 * 1000);
+      } else {
+        sleepStatus.textContent = "Progreso guardado automáticamente";
+      }
+    });
+
+    seekBar.addEventListener("input", () => {
+      if (audio.duration) {
+        audio.currentTime = (parseFloat(seekBar.value) / 100) * audio.duration;
+      }
+    });
+
+    audio.addEventListener("play", () => { playBtn.textContent = "⏸ Pausar"; });
+    audio.addEventListener("pause", () => { playBtn.textContent = "▶ Reproducir"; saveState(); });
+    audio.addEventListener("timeupdate", () => {
+      curTime.textContent = fmt(audio.currentTime);
+      if (audio.duration) {
+        durTime.textContent = fmt(audio.duration);
+        seekBar.value = String((audio.currentTime / audio.duration) * 100);
+      }
+      if (Math.floor(audio.currentTime) % 5 === 0) saveState();
+    });
+    audio.addEventListener("ended", () => {
+      if (currentIndex + 1 < AUDIOBOOK_DATA.tracks.length) {
+        loadTrack(currentIndex + 1, true);
+      }
+    });
+
+    // Tema claro / oscuro
+    const themeToggle = document.getElementById("themeToggle");
+    themeToggle.addEventListener("click", () => {
+      const next = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light";
+      document.documentElement.setAttribute("data-theme", next);
+      try { localStorage.setItem("nunos_player_theme", next); } catch (_) {}
+    });
+    try {
+      const savedTheme = localStorage.getItem("nunos_player_theme");
+      if (savedTheme) document.documentElement.setAttribute("data-theme", savedTheme);
+    } catch (_) {}
+
+    // Atajos de teclado
+    document.addEventListener("keydown", (e) => {
+      if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+      if (e.code === "Space") { e.preventDefault(); playBtn.click(); }
+      if (e.code === "ArrowLeft") audio.currentTime = Math.max(0, audio.currentTime - 15);
+      if (e.code === "ArrowRight") audio.currentTime = Math.min(audio.duration || 0, audio.currentTime + 30);
+    });
+
+    initMetadata();
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(storageKey) || "null"); } catch (_) {}
+    if (saved && typeof saved.index === "number") {
+      if (saved.speed) speedSel.value = String(saved.speed);
+      loadTrack(saved.index, false, saved.time || 0);
+    } else {
+      loadTrack(0, false, 0);
+    }
+  </script>
+</body>
+</html>
