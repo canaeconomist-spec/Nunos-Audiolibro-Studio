@@ -33,6 +33,7 @@ from .config import (
     DEFAULT_WORKSPACE_DIRNAME,
     LOCAL_WORK_DIR,
 )
+from .script_parser import detect_dramatic_script, load_docx_file
 
 # Archivos que nunca deben leerse como capítulos del manuscrito
 _IGNORED_FILENAMES = {
@@ -474,6 +475,20 @@ def load_work_from_directory(
         chosen = Path(preferred_file)
         if not chosen.is_absolute():
             chosen = work_dir / preferred_file
+        if chosen.suffix.lower() == ".docx":
+            chapters, docx_meta, is_script = load_docx_file(chosen)
+            meta.title = docx_meta.title or meta.title
+            if docx_meta.author != "Autor":
+                meta.author = docx_meta.author
+            kind_lbl = "Guion Expresivo DOCX" if is_script else "DOCX"
+            return LoadedWork(
+                chapters=chapters,
+                metadata=meta,
+                output_dir=output_dir,
+                source_summary=f"{kind_lbl}: {chosen.name} ({len(chapters)} episodios/capítulos)",
+                discovered_cover=meta.cover_path,
+                warnings=warnings,
+            )
         if chosen.suffix.lower() == ".epub":
             chapters, epub_meta = load_epub_file(chosen, cover_extract_dir=output_dir)
             meta.title = epub_meta.title or meta.title
@@ -499,7 +514,8 @@ def load_work_from_directory(
             warnings=warnings,
         )
 
-    # Descubrimiento automático: primero .epub, luego carpeta de múltiples .txt/.md, luego único .txt/.md
+    # Descubrimiento automático: primero Guion Expresivo .docx, luego .epub, luego .docx normal, luego .txt/.md
+    docxs: List[Path] = []
     epubs: List[Path] = []
     txts: List[Path] = []
     for d in candidate_dirs:
@@ -507,12 +523,34 @@ def load_work_from_directory(
             if not f.is_file():
                 continue
             low = f.name.lower()
-            if low in _IGNORED_FILENAMES or low.startswith("."):
+            if low in _IGNORED_FILENAMES or low.startswith(".") or low.startswith("~$"):
                 continue
-            if f.suffix.lower() == ".epub":
+            if f.suffix.lower() == ".docx":
+                docxs.append(f)
+            elif f.suffix.lower() == ".epub":
                 epubs.append(f)
             elif f.suffix.lower() in (".txt", ".md"):
                 txts.append(f)
+
+    # Priorizar .docx de guiones si existe en la carpeta (ej. "CRINGE — Guiones T1.docx")
+    if docxs:
+        docxs.sort(key=lambda p: (0 if "guion" in p.stem.lower() else 1, natural_sort_key(p.name)))
+        chosen_docx = docxs[0]
+        chapters, docx_meta, is_script = load_docx_file(chosen_docx)
+        meta.title = docx_meta.title or meta.title
+        if docx_meta.author != "Autor":
+            meta.author = docx_meta.author
+        kind_lbl = "Guion Expresivo DOCX en Drive" if is_script else "DOCX en Drive"
+        if len(docxs) > 1:
+            warnings.append(f"Se encontraron {len(docxs)} archivos DOCX; se cargó {chosen_docx.name}.")
+        return LoadedWork(
+            chapters=chapters,
+            metadata=meta,
+            output_dir=output_dir,
+            source_summary=f"{kind_lbl}: {chosen_docx.name} ({len(chapters)} episodios/capítulos)",
+            discovered_cover=meta.cover_path,
+            warnings=warnings,
+        )
 
     if epubs:
         chosen_epub = epubs[0]
@@ -565,13 +603,13 @@ def load_work_from_directory(
         )
 
     raise FileNotFoundError(
-        f"No se encontraron archivos .epub, .txt ni .md en {work_dir}. "
+        f"No se encontraron archivos .docx, .epub, .txt ni .md en {work_dir}. "
         "Puedes subir un archivo o pegar el texto directamente."
     )
 
 
 def list_manuscript_files_in_work(work_dir: Path) -> List[str]:
-    """Lista los archivos .epub, .txt y .md disponibles dentro de la carpeta de una obra."""
+    """Lista los archivos .docx, .epub, .txt y .md disponibles dentro de la carpeta de una obra."""
     if not work_dir.exists():
         return []
     found: List[str] = []
@@ -579,9 +617,9 @@ def list_manuscript_files_in_work(work_dir: Path) -> List[str]:
         dirs[:] = [d for d in dirs if not d.startswith(".") and d != DEFAULT_AUDIOBOOK_SUBDIR]
         for fname in sorted(files, key=natural_sort_key):
             p = Path(root) / fname
-            if p.name.lower() in _IGNORED_FILENAMES:
+            if p.name.lower() in _IGNORED_FILENAMES or p.name.startswith("~$"):
                 continue
-            if p.suffix.lower() in (".epub", ".txt", ".md"):
+            if p.suffix.lower() in (".docx", ".epub", ".txt", ".md"):
                 found.append(str(p.relative_to(work_dir)))
     return found
 
@@ -591,13 +629,24 @@ def load_from_uploaded_files(
     work_title: str = "Mi Audiolibro",
     output_dir: Optional[Path] = None,
 ) -> LoadedWork:
-    """Carga uno o varios archivos subidos desde la interfaz Gradio (.epub, .txt, .md)."""
+    """Carga uno o varios archivos subidos desde la interfaz Gradio (.docx, .epub, .txt, .md)."""
     paths = [Path(p) for p in file_paths if p]
     if not paths:
         raise ValueError("No se proporcionó ningún archivo.")
 
     out_dir = output_dir or (LOCAL_WORK_DIR / sanitize_filename(work_title))
     out_dir.mkdir(parents=True, exist_ok=True)
+
+    if len(paths) == 1 and paths[0].suffix.lower() == ".docx":
+        chapters, meta, is_script = load_docx_file(paths[0])
+        kind_lbl = "Guion Expresivo DOCX subido" if is_script else "DOCX subido"
+        return LoadedWork(
+            chapters=chapters,
+            metadata=meta,
+            output_dir=out_dir,
+            source_summary=f"{kind_lbl}: {paths[0].name} ({len(chapters)} episodios/capítulos)",
+            discovered_cover=meta.cover_path,
+        )
 
     if len(paths) == 1 and paths[0].suffix.lower() == ".epub":
         chapters, meta = load_epub_file(paths[0], cover_extract_dir=out_dir)
@@ -611,6 +660,9 @@ def load_from_uploaded_files(
 
     if len(paths) == 1:
         chapters = load_txt_file(paths[0], auto_split=True)
+        for ch in chapters:
+            if detect_dramatic_script(ch.text):
+                ch.is_dramatic_script = True
         meta = BookMetadata(title=work_title or paths[0].stem)
         return LoadedWork(
             chapters=chapters,

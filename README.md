@@ -37,19 +37,18 @@ Estudio independiente de producción de **audiolibros realistas, expresivos, cer
    *(También puedes subirlo directamente desde la interfaz Gradio).*
 3. En la pestaña **1. Laboratorio rápido**, elige **Chatterbox Multilingual**, selecciona tu archivo de referencia y prueba un fragmento de 5–10 segundos.
 
-### 3. Producir tu primer audiolibro con guardado seguro en Drive
-1. Organiza tu manuscrito (`.epub`, `.txt`, `.md` o carpeta de capítulos) y portada (`portada.jpg`/`png`) dentro de tu estructura habitual:
+### 3. Producir tu primer audiolibro o guion dramatizado (`.docx`, `.epub`, `.txt`) con guardado seguro en Drive
+1. Sube tu manuscrito (`.docx`, `.epub`, `.txt`, `.md` o carpeta de capítulos) directamente en la pestaña **2** o colócalo en Google Drive dentro de:
    ```text
    Nunos Editorial Workspace / Marcas / {Marca} / {Proyecto} / {Obra} /
    ```
-2. En la pestaña **2. Producción de libro completo (Drive)**, selecciona **Marca → Proyecto → Obra** y pulsa **Cargar obra desde Drive**.
-3. Elige el perfil de ritmo:
-   - **Íntimo / Poético**: ideal para obras emotivas como *Luz Baja*.
-   - **Narrativo clásico**: novela, ensayo y no ficción.
-   - **Ágil**: divulgación y guías prácticas.
-4. *(Opcional)* Activa **Voz Secundaria (B)** para alternar narradora femenina y masculina por capítulo.
-5. Pulsa **Iniciar / Reanudar producción del audiolibro**. Cada capítulo masterizado (`-16 LUFS / -1 dBTP · MP3 192 kbps · ID3v2.3 con portada`) se guarda de inmediato en `.../Audiolibro/`.
-   - Si Colab se pausa o cierra a mitad de un libro largo, vuelve a abrir y ejecuta de nuevo: **reanudará exactamente en el primer capítulo faltante sin perder ningún avance**.
+2. **Soporte nativo de Guiones Expresivos (`.docx`):** si tu guion incluye etiquetas de registro vocal (`{N}`, `{G}`, `{R}`, `{F}`, `{S}`, `{A}`, `{L}`, `{C}`) y personajes (`{M}`, `{CH}`, `{AU}`, `{Q}`, `{B}`), pausas (`[p]`, `[pp]`, `[ppp]`) y acotaciones en negrita (`SFX`, `⏱`, `Ficha`), el estudio:
+   - Omite automáticamente el índice, la ficha técnica y las líneas de efectos en negrita (respetando sus pausas `[p]/[pp]/[ppp]`).
+   - Limpia las acotaciones actorales entre paréntesis `(lejos, dulcísima)` sin leerlas en voz alta y aplica acústica espacial cuando corresponde.
+   - Cambia automáticamente de expresividad, ritmo, reparto multi-voz y modelado acústico (`-3 st` nasal para `{C}`, `-2 st` grave para `{G}`, susurro íntimo para `{S}`, etc.).
+   - Permite activar una cama ambiental procedimental opcional de ventilador + `clac` cada 11 s (100 % libre de derechos).
+3. Pulsa **Iniciar / Reanudar producción del audiolibro**. Cada episodio/capítulo masterizado (`-16 LUFS / -1 dBTP · MP3 192 kbps · ID3v2.3 con portada`) se guarda de inmediato en `.../Audiolibro/`.
+   - Si Colab se pausa o cierra a mitad de una temporada larga, vuelve a abrir y ejecuta de nuevo: **reanudará exactamente en el primer episodio faltante sin perder ningún avance**.
 
 ### 4. Generar el Paquete Comercial (`.zip`) listo para vender o vincular a QR
 En la pestaña **3. Paquete Comercial**, haz clic en **Crear Paquete Audiolibro Comercial (.zip) en Drive**. El archivo incluirá:

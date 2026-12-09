@@ -188,7 +188,7 @@ class VoiceSpec:
 
 @dataclass
 class ChapterData:
-    """Representa un capítulo listo para locución y seguimiento."""
+    """Representa un capítulo o episodio listo para locución y seguimiento."""
 
     index: int
     title: str
@@ -196,6 +196,8 @@ class ChapterData:
     source_name: str = ""
     word_count: int = 0
     voice_override: VoiceSpec | None = None
+    is_dramatic_script: bool = False
+    detected_tags: List[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if self.word_count == 0 and self.text:

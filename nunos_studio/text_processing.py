@@ -22,13 +22,16 @@ except ImportError:
 
 @dataclass
 class ProsodySegment:
-    """Unidad mínima de locución con pausas expresivas antes y después."""
+    """Unidad mínima de locución con pausas expresivas, etiqueta de voz y efecto espacial."""
 
-    kind: str  # title | subtitle | epigraph | scene_break | dialogue | verse | paragraph
+    kind: str  # title | subtitle | epigraph | scene_break | dialogue | verse | paragraph | script_line
     text: str  # Texto listo para el motor TTS (vacío si kind == "scene_break")
     pause_before_ms: int = 0
     pause_after_ms: int = 0
     raw_text: str = ""
+    voice_tag: Optional[str] = None  # Ej. "N", "G", "S", "R", "C", "M", "CH", "AU", "Q", "B"
+    spatial_fx: str = ""  # "" | "distant" | "metallic"
+    acting_note: str = ""  # Acotación actoral limpiada (no se lee, solo para guion_locucion)
 
 
 # ---------------------------------------------------------------------------
@@ -620,14 +623,17 @@ def render_locution_script(chapter_title: str, segments: List[ProsodySegment]) -
         "dialogue": "DIÁLOGO",
         "verse": "VERSO",
         "paragraph": "NARRACIÓN",
+        "script_line": "GUION",
     }
     for i, seg in enumerate(segments, 1):
-        label = kind_labels.get(seg.kind, seg.kind.upper())
-        if seg.kind == "scene_break":
-            lines.append(f"[{i:03d}] ({label}) [pausa {seg.pause_after_ms} ms]")
+        label = f"{{{seg.voice_tag}}}" if seg.voice_tag else kind_labels.get(seg.kind, seg.kind.upper())
+        fx_note = f" [{seg.spatial_fx}]" if seg.spatial_fx else ""
+        act_note = f" ({seg.acting_note})" if seg.acting_note else ""
+        if seg.kind == "scene_break" or not seg.text.strip():
+            lines.append(f"[{i:03d}] (SILENCIO) [pausa {seg.pause_before_ms + seg.pause_after_ms} ms]")
         else:
             pre = f"[pausa {seg.pause_before_ms} ms] " if seg.pause_before_ms else ""
             post = f" [pausa {seg.pause_after_ms} ms]" if seg.pause_after_ms else ""
-            lines.append(f"[{i:03d}] ({label}) {pre}{seg.text}{post}")
+            lines.append(f"[{i:03d}] ({label}{fx_note}{act_note}) {pre}{seg.text}{post}")
     lines.append("")
     return "\n".join(lines)

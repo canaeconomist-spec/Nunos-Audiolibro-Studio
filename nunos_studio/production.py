@@ -24,12 +24,18 @@ from .audio_mastering import (
     assemble_prosodic_track,
     format_duration,
     master_to_mp3,
+    mix_procedural_fan_ambience,
     probe_duration_seconds,
     write_id3_tags,
 )
 from .config import BookMetadata, ChapterData, LOCAL_WORK_DIR, VoiceSpec
 from .engines import EngineManager
 from .manuscript_loader import ensure_cover_copy, sanitize_filename
+from .script_parser import (
+    detect_dramatic_script,
+    parse_dramatic_script_to_segments,
+    resolve_voice_for_tag,
+)
 from .text_processing import (
     ProsodySegment,
     parse_chapter_to_segments,
@@ -108,6 +114,68 @@ def chapter_mp3_filename(index: int, title: str) -> str:
     return f"{index:02d}_{sanitize_filename(title, max_len=50)}.mp3"
 
 
+def _render_segments_with_expression(
+    segments: List[ProsodySegment],
+    base_voice: VoiceSpec,
+    profile_key: str,
+    engine_manager: EngineManager,
+    is_dramatic: bool = False,
+    cast_mode: str = "multicast",
+    custom_character_voices: Optional[Dict[str, VoiceSpec]] = None,
+    apply_register_dsp: bool = True,
+    step_cb: Optional[Callable[[int, int, str], None]] = None,
+) -> Tuple[List[Tuple[ProsodySegment, Optional[np.ndarray], int]], List[Optional[dict]]]:
+    """Sintetiza todos los segmentos aplicando cambios de voz y DSP acústico cuando es guion dramatizado."""
+    rendered: List[Tuple[ProsodySegment, Optional[np.ndarray], int]] = []
+    dsp_specs: List[Optional[dict]] = []
+    total = max(1, len(segments))
+
+    for idx, seg in enumerate(segments):
+        if seg.kind == "scene_break" or not seg.text.strip():
+            rendered.append((seg, None, 24000))
+            dsp_specs.append(None)
+            continue
+
+        if is_dramatic and seg.voice_tag:
+            seg_voice, preset = resolve_voice_for_tag(
+                tag=seg.voice_tag,
+                base_voice=base_voice,
+                cast_mode=cast_mode,
+                custom_character_voices=custom_character_voices,
+            )
+            if step_cb:
+                step_cb(idx, total, f"{{{seg.voice_tag}}} {preset.name} ({seg_voice.engine})")
+            audio, sr = engine_manager.synthesize_segment(seg.text, seg_voice, profile_key=profile_key)
+
+            dsp: Optional[dict] = None
+            if apply_register_dsp:
+                is_single_char = (
+                    cast_mode == "single_narrator"
+                    and preset.role == "character"
+                    and not (custom_character_voices and seg.voice_tag in custom_character_voices)
+                )
+                pitch = preset.single_narrator_pitch if is_single_char else preset.pitch_semitones
+                # Chatterbox no tiene speed nativo -> aplicar tempo sutil en ffmpeg según el registro
+                tempo = preset.speed_multiplier if seg_voice.engine == "chatterbox" else 1.0
+                dsp = {
+                    "pitch_semitones": pitch,
+                    "tempo": tempo,
+                    "gain_db": preset.gain_db,
+                    "dsp_style": preset.dsp_style,
+                    "spatial_fx": seg.spatial_fx,
+                }
+            rendered.append((seg, audio, sr))
+            dsp_specs.append(dsp)
+        else:
+            if step_cb:
+                step_cb(idx, total, base_voice.resolved_label())
+            audio, sr = engine_manager.synthesize_segment(seg.text, base_voice, profile_key=profile_key)
+            rendered.append((seg, audio, sr))
+            dsp_specs.append({"spatial_fx": seg.spatial_fx} if seg.spatial_fx else None)
+
+    return rendered, dsp_specs
+
+
 def synthesize_quick_sample(
     text: str,
     voice: VoiceSpec,
@@ -117,28 +185,53 @@ def synthesize_quick_sample(
     capsule_title: str = "Muestra promocional",
     output_path: Optional[Path] = None,
     expand_numbers: bool = True,
+    cast_mode: str = "multicast",
+    custom_character_voices: Optional[Dict[str, VoiceSpec]] = None,
+    apply_register_dsp: bool = True,
+    add_fan_ambience: bool = False,
+    fan_level_db: float = -33.0,
 ) -> Tuple[Path, float, str]:
-    """Genera una prueba rápida o cápsula MP3 promocional con masterización y portada ID3."""
-    segments = parse_chapter_to_segments(
-        text=text,
-        profile_key=profile_key,
-        engine=voice.engine,
-        chapter_title=None,
-        read_title_aloud=False,
-        expand_numbers=expand_numbers,
-    )
+    """Genera una prueba rápida o cápsula MP3 promocional (soporta guiones expresivos con {TAG} y [p])."""
+    is_dramatic = detect_dramatic_script(text)
+    if is_dramatic:
+        segments = parse_dramatic_script_to_segments(
+            text=text,
+            engine=voice.engine,
+            chapter_title=None,
+            read_title_aloud=False,
+            expand_numbers=expand_numbers,
+        )
+    else:
+        segments = parse_chapter_to_segments(
+            text=text,
+            profile_key=profile_key,
+            engine=voice.engine,
+            chapter_title=None,
+            read_title_aloud=False,
+            expand_numbers=expand_numbers,
+        )
     if not segments:
         raise ValueError("Escribe o pega al menos una frase para generar la muestra.")
 
-    rendered: List[Tuple[ProsodySegment, Optional[np.ndarray], int]] = []
-    for seg in segments:
-        if seg.kind == "scene_break" or not seg.text.strip():
-            rendered.append((seg, None, 24000))
-        else:
-            audio, sr = engine_manager.synthesize_segment(seg.text, voice, profile_key=profile_key)
-            rendered.append((seg, audio, sr))
+    rendered, dsp_specs = _render_segments_with_expression(
+        segments=segments,
+        base_voice=voice,
+        profile_key=profile_key,
+        engine_manager=engine_manager,
+        is_dramatic=is_dramatic,
+        cast_mode=cast_mode,
+        custom_character_voices=custom_character_voices,
+        apply_register_dsp=apply_register_dsp,
+    )
 
-    track = assemble_prosodic_track(rendered, intro_silence_ms=220, outro_silence_ms=450)
+    track = assemble_prosodic_track(
+        rendered,
+        intro_silence_ms=220,
+        outro_silence_ms=450,
+        segment_dsp_specs=dsp_specs,
+    )
+    if add_fan_ambience:
+        track = mix_procedural_fan_ambience(track, level_db=fan_level_db)
 
     out_mp3 = output_path or (
         LOCAL_WORK_DIR
@@ -173,12 +266,17 @@ def produce_audiobook(
     resume: bool = True,
     read_titles_aloud: bool = True,
     expand_numbers: bool = True,
+    cast_mode: str = "multicast",
+    custom_character_voices: Optional[Dict[str, VoiceSpec]] = None,
+    apply_register_dsp: bool = True,
+    add_fan_ambience: bool = False,
+    fan_base_level_db: float = -34.0,
     progress_cb: Optional[ProgressCallback] = None,
 ) -> ProductionReport:
-    """Produce uno o varios capítulos guardando cada MP3 inmediatamente en Drive.
+    """Produce uno o varios capítulos/episodios guardando cada MP3 inmediatamente en Drive.
 
-    Si `resume=True`, cualquier capítulo ya generado y válido en `output_dir` se omite
-    automáticamente sin perder el progreso anterior.
+    Soporta tanto libros narrativos estándar como guiones dramatizados expresivos con
+    códigos `{N}/{G}/{R}/{F}/{S}/{A}/{L}/{C}/{M}/{CH}/{AU}/{Q}/{B}` y pausas `[p]/[pp]/[ppp]`.
     """
     t0 = time.time()
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -224,14 +322,24 @@ def produce_audiobook(
         sig = _chapter_signature(ch, ch_voice, profile_key)
         ckpt_key = str(ch.index)
 
-        segments = parse_chapter_to_segments(
-            text=ch.text,
-            profile_key=profile_key,
-            engine=ch_voice.engine,
-            chapter_title=ch.title,
-            read_title_aloud=read_titles_aloud,
-            expand_numbers=expand_numbers,
-        )
+        is_dramatic = ch.is_dramatic_script or detect_dramatic_script(ch.text)
+        if is_dramatic:
+            segments = parse_dramatic_script_to_segments(
+                text=ch.text,
+                engine=ch_voice.engine,
+                chapter_title=ch.title,
+                read_title_aloud=read_titles_aloud,
+                expand_numbers=expand_numbers,
+            )
+        else:
+            segments = parse_chapter_to_segments(
+                text=ch.text,
+                profile_key=profile_key,
+                engine=ch_voice.engine,
+                chapter_title=ch.title,
+                read_title_aloud=read_titles_aloud,
+                expand_numbers=expand_numbers,
+            )
         all_scripts.append(render_locution_script(f"{ch.index:02d}. {ch.title}", segments))
 
         # Verificar si ya existe un capítulo completo válido para reanudar sin regenerar
@@ -266,27 +374,27 @@ def produce_audiobook(
                 )
             continue
 
-        # Sintetizar cada segmento del capítulo con reporte de progreso en vivo
-        rendered: List[Tuple[ProsodySegment, Optional[np.ndarray], int]] = []
-        n_segs = max(1, len(segments))
-        for s_idx, seg in enumerate(segments):
+        # Sintetizar cada segmento del capítulo/episodio con progreso en vivo
+        def _seg_step(s_idx: int, n_segs: int, voice_desc: str):
             if progress_cb:
                 frac = (pos + (s_idx / n_segs) * 0.9) / total_targets
                 progress_cb(
                     frac,
-                    f"Cap. {ch.index}/{total_book_tracks} «{ch.title}» — "
-                    f"frase {s_idx + 1}/{n_segs} ({ch_voice.resolved_label()})",
+                    f"Ep./Cap. {ch.index}/{total_book_tracks} «{ch.title}» — "
+                    f"bloque {s_idx + 1}/{n_segs} ({voice_desc})",
                 )
 
-            if seg.kind == "scene_break" or not seg.text.strip():
-                rendered.append((seg, None, 24000))
-            else:
-                audio, sr = engine_manager.synthesize_segment(
-                    seg.text,
-                    ch_voice,
-                    profile_key=profile_key,
-                )
-                rendered.append((seg, audio, sr))
+        rendered, dsp_specs = _render_segments_with_expression(
+            segments=segments,
+            base_voice=ch_voice,
+            profile_key=profile_key,
+            engine_manager=engine_manager,
+            is_dramatic=is_dramatic,
+            cast_mode=cast_mode,
+            custom_character_voices=custom_character_voices,
+            apply_register_dsp=apply_register_dsp,
+            step_cb=_seg_step,
+        )
 
         if progress_cb:
             progress_cb(
@@ -294,15 +402,25 @@ def produce_audiobook(
                 f"Masterizando -16 LUFS / 192 kbps: {filename}...",
             )
 
-        assembled = assemble_prosodic_track(rendered)
+        assembled = assemble_prosodic_track(rendered, segment_dsp_specs=dsp_specs)
+        if add_fan_ambience:
+            # Sube sutilmente por acto (+0.5 dB por episodio, tope -26 dB)
+            ep_fan_db = min(-26.0, float(fan_base_level_db) + (ch.index - 1) * 0.55)
+            assembled = mix_procedural_fan_ambience(assembled, level_db=ep_fan_db)
+
         master_to_mp3(assembled, mp3_path)
+        voice_summary = (
+            f"Guion Expresivo ({cast_mode}) · {ch_voice.resolved_label()}"
+            if is_dramatic
+            else ch_voice.resolved_label()
+        )
         write_id3_tags(
             mp3_path=mp3_path,
             metadata=effective_meta,
             track_title=ch.title,
             track_number=ch.index,
             total_tracks=total_book_tracks,
-            narrator_label=ch_voice.resolved_label(),
+            narrator_label=voice_summary,
         )
         dur = probe_duration_seconds(mp3_path)
 
@@ -313,7 +431,7 @@ def produce_audiobook(
             "filename": filename,
             "duration_sec": round(dur, 2),
             "word_count": ch.word_count,
-            "voice_label": ch_voice.resolved_label(),
+            "voice_label": voice_summary,
             "signature": sig,
             "status": "done",
             "completed_at": datetime.now().isoformat(timespec="seconds"),
@@ -327,7 +445,7 @@ def produce_audiobook(
                 filename=filename,
                 path=mp3_path,
                 duration_sec=dur,
-                voice_label=ch_voice.resolved_label(),
+                voice_label=voice_summary,
                 word_count=ch.word_count,
                 resumed=False,
             )

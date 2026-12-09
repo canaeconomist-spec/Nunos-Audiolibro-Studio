@@ -45,14 +45,19 @@ from .manuscript_loader import (
 )
 from .packager import build_commercial_zip, discover_produced_tracks
 from .production import load_checkpoint, produce_audiobook, synthesize_quick_sample
+from .script_parser import detect_dramatic_script
 
 SAMPLE_EXCERPT = (
-    "Capítulo I\n\n"
-    "A veces la luz no llega para mostrarlo todo, sino para enseñarnos a mirar despacio.\n\n"
-    "—¿Escuchas el silencio de la casa? —preguntó en voz baja—. Parece que hoy respira con nosotros.\n\n"
-    "***\n\n"
-    "En la mesa descansaba un cuaderno abierto en la página 14, esperando la siguiente palabra."
+    "{N} ¿Ya está grabando? [p] La lucecita roja. Sí. Ya está.\n\n"
+    "{G} Esto no empezó con un asesinato. Ni con una casa embrujada. [p] Empezó un día cualquiera. Con un ruido.\n\n"
+    "{S} Bzzzzzzzzzz... clac. [p]\n\n"
+    "{C} (desde arriba, arrastrado) Maaaamiiii..."
 )
+
+CAST_MODE_CHOICES = [
+    ("Elenco Multi-Voz (Narrador principal + personajes con voces diferenciadas)", "multicast"),
+    ("Narrador Único Actuado (1 sola voz modulada con DSP por registro y personaje)", "single_narrator"),
+]
 
 ENGINE_CHOICES = [
     ("Chatterbox Multilingual (MIT) — Máxima expresividad / Clonación", "chatterbox"),
@@ -202,7 +207,10 @@ def _format_chapters_table(
             done = f.exists() and f.stat().st_size > 12_000
         status = f"Listo ({format_duration(float(info.get('duration_sec', 0)))})" if done else "Pendiente"
 
-        if voice_mode == "alternate":
+        if ch.is_dramatic_script:
+            tags_preview = ",".join(ch.detected_tags[:6])
+            v_label = f"Guion ({tags_preview})" if tags_preview else "Guion Expresivo"
+        elif voice_mode == "alternate":
             v_label = "Voz A" if ch.index % 2 == 1 else "Voz B"
         elif voice_mode == "custom":
             v_label = "Voz B" if ch.index in b_set else "Voz A"
@@ -211,6 +219,40 @@ def _format_chapters_table(
 
         rows.append([ch.index, ch.title, ch.word_count, v_label, status])
     return rows
+
+
+def _build_custom_cast_map(
+    base_voice: VoiceSpec,
+    char_ref_c: Optional[str],
+    char_ref_m: Optional[str],
+    char_ref_ch: Optional[str],
+    char_ref_au: Optional[str],
+    char_ref_q: Optional[str],
+    char_ref_b: Optional[str],
+) -> Dict[str, VoiceSpec]:
+    """Construye overrides opcionales de voces clonadas de Chatterbox por personaje."""
+    mapping: Dict[str, VoiceSpec] = {}
+    entries = [
+        ("C", char_ref_c, 0.90, 0.32, 0.88),
+        ("M", char_ref_m, 0.56, 0.50, 0.76),
+        ("CH", char_ref_ch, 0.45, 0.42, 0.72),
+        ("AU", char_ref_au, 0.44, 0.40, 0.72),
+        ("Q", char_ref_q, 0.60, 0.52, 0.78),
+        ("B", char_ref_b, 0.38, 0.54, 0.70),
+    ]
+    for tag, ref_path, exag, cfg, temp in entries:
+        if ref_path and ref_path != "Automático (reparto inteligente)":
+            mapping[tag] = VoiceSpec(
+                engine="chatterbox",
+                voice_id=Path(ref_path).stem,
+                chatterbox_model=base_voice.chatterbox_model,
+                audio_prompt_path=ref_path,
+                exaggeration=exag,
+                cfg_weight=cfg,
+                temperature=temp,
+                label=f"Clon {tag}: {Path(ref_path).stem}",
+            )
+    return mapping
 
 
 def build_studio_app(workspace_root: Optional[str] = None) -> gr.Blocks:
@@ -227,7 +269,9 @@ def build_studio_app(workspace_root: Optional[str] = None) -> gr.Blocks:
     )
 
     initial_brands = list_brands(ws_root)
-    initial_voice_refs = [("Ninguna (voz base)", "Ninguna (voz base)")] + list_drive_voice_references(ws_root)
+    drive_voice_refs = list_drive_voice_references(ws_root)
+    initial_voice_refs = [("Ninguna (voz base)", "Ninguna (voz base)")] + drive_voice_refs
+    initial_cast_refs = [("Automático (reparto inteligente)", "Automático (reparto inteligente)")] + drive_voice_refs
 
     with gr.Blocks(title="Nunos Audiolibro Studio") as demo:
         # Estado compartido de la obra cargada
@@ -277,7 +321,7 @@ def build_studio_app(workspace_root: Optional[str] = None) -> gr.Blocks:
                 )
 
                 lab_text = gr.Textbox(
-                    label="Fragmento de prueba (admite títulos, versos, epígrafes, saltos *** y diálogos con —)",
+                    label="Fragmento de prueba (admite guion expresivo {N}/{G}/{S}/{R}/{C}/{M} + [p]/[pp]/[ppp] o texto normal)",
                     value=SAMPLE_EXCERPT,
                     lines=6,
                 )
@@ -288,9 +332,23 @@ def build_studio_app(workspace_root: Optional[str] = None) -> gr.Blocks:
                         choices=PROFILE_CHOICES,
                         value="intimo",
                     )
+                    lab_cast_mode = gr.Dropdown(
+                        label="Modo reparto (si hay etiquetas {N}/{G}/{C}/{M}...)",
+                        choices=CAST_MODE_CHOICES,
+                        value="multicast",
+                    )
+                with gr.Row():
                     lab_expand_nums = gr.Checkbox(
                         label="Expandir números y capítulos romanos en español",
                         value=True,
+                    )
+                    lab_apply_dsp = gr.Checkbox(
+                        label="Modelado acústico por registro ({G} grave, {S} susurro, {C} -3 st nasal, distancia)",
+                        value=True,
+                    )
+                    lab_fan_fx = gr.Checkbox(
+                        label="Cama sutil de ventilador + clac cada 11 s (procedimental)",
+                        value=False,
                     )
 
                 with gr.Row():
@@ -389,7 +447,7 @@ def build_studio_app(workspace_root: Optional[str] = None) -> gr.Blocks:
                 )
 
                 def _run_lab_sample(
-                    text, profile, expand_nums, eng, ckpt, kk_v, pp_v,
+                    text, profile, cast_mode, expand_nums, apply_dsp, fan_fx, eng, ckpt, kk_v, pp_v,
                     ref_drv, ref_up, exag, cfg, temp, spd, p_title, p_author, p_cover
                 ):
                     voice = _build_voice_spec(eng, ckpt, kk_v, pp_v, ref_up, ref_drv, exag, cfg, temp, spd)
@@ -406,14 +464,18 @@ def build_studio_app(workspace_root: Optional[str] = None) -> gr.Blocks:
                         metadata=meta,
                         capsule_title=p_title or "Muestra promocional",
                         expand_numbers=expand_nums,
+                        cast_mode=cast_mode,
+                        apply_register_dsp=apply_dsp,
+                        add_fan_ambience=fan_fx,
                     )
-                    msg = f"Muestra lista ({format_duration(dur)}) · **{voice.resolved_label()}** · Masterizada a -16 LUFS / 192 kbps."
+                    mode_txt = " · Guion Expresivo activo" if detect_dramatic_script(text) else ""
+                    msg = f"Muestra lista ({format_duration(dur)}) · **{voice.resolved_label()}**{mode_txt} · Masterizada a -16 LUFS / 192 kbps."
                     return str(mp3_path), str(mp3_path), script, msg
 
                 lab_a_btn.click(
                     _run_lab_sample,
                     inputs=[
-                        lab_text, lab_profile, lab_expand_nums,
+                        lab_text, lab_profile, lab_cast_mode, lab_expand_nums, lab_apply_dsp, lab_fan_fx,
                         lab_a_engine, lab_a_ckpt, lab_a_kokoro, lab_a_piper,
                         lab_a_ref_drive, lab_a_ref_upload,
                         lab_a_exag, lab_a_cfg, lab_a_temp, lab_a_speed,
@@ -423,11 +485,11 @@ def build_studio_app(workspace_root: Optional[str] = None) -> gr.Blocks:
                 )
 
                 def _run_lab_b(
-                    text, profile, expand_nums, eng, ckpt, kk_v, pp_v,
+                    text, profile, cast_mode, expand_nums, apply_dsp, fan_fx, eng, ckpt, kk_v, pp_v,
                     ref_drv, ref_up, exag, cfg, temp, spd, p_title, p_author, p_cover
                 ):
                     mp3_str, _, script, msg = _run_lab_sample(
-                        text, profile, expand_nums, eng, ckpt, kk_v, pp_v,
+                        text, profile, cast_mode, expand_nums, apply_dsp, fan_fx, eng, ckpt, kk_v, pp_v,
                         ref_drv, ref_up, exag, cfg, temp, spd, p_title, p_author, p_cover
                     )
                     return mp3_str, script, msg
@@ -435,7 +497,7 @@ def build_studio_app(workspace_root: Optional[str] = None) -> gr.Blocks:
                 lab_b_btn.click(
                     _run_lab_b,
                     inputs=[
-                        lab_text, lab_profile, lab_expand_nums,
+                        lab_text, lab_profile, lab_cast_mode, lab_expand_nums, lab_apply_dsp, lab_fan_fx,
                         lab_b_engine, lab_b_ckpt, lab_b_kokoro, lab_b_piper,
                         lab_b_ref_drive, lab_b_ref_upload,
                         lab_b_exag, lab_b_cfg, lab_b_temp, lab_b_speed,
@@ -470,13 +532,13 @@ def build_studio_app(workspace_root: Optional[str] = None) -> gr.Blocks:
                                 drv_refresh_btn = gr.Button("Refrescar Drive", variant="secondary")
                                 drv_load_btn = gr.Button("Cargar obra desde Drive", variant="primary")
 
-                        with gr.Tab("Subir .epub / .txt / capítulos"):
+                        with gr.Tab("Subir .docx / .epub / .txt / capítulos"):
                             up_files = gr.File(
-                                label="Sube un .epub, un .txt/.md o varios capítulos numerados",
+                                label="Sube un .docx (ej. CRINGE — Guiones T1.docx), un .epub, un .txt/.md o varios capítulos",
                                 file_count="multiple",
-                                file_types=[".epub", ".txt", ".md"],
+                                file_types=[".docx", ".epub", ".txt", ".md"],
                             )
-                            up_title = gr.Textbox(label="Nombre de la obra (para carpeta de salida)", value="Mi_Audiolibro")
+                            up_title = gr.Textbox(label="Nombre de la obra (para carpeta de salida)", value="CRINGE_T1")
                             up_load_btn = gr.Button("Cargar archivo(s) subidos", variant="primary")
 
                         with gr.Tab("Pegar texto libre"):
@@ -553,11 +615,45 @@ def build_studio_app(workspace_root: Optional[str] = None) -> gr.Blocks:
                                 p_b_temp = gr.Slider(0.40, 1.10, value=0.75, step=0.02, label="Temp. B", visible=False)
                                 p_b_spd = gr.Slider(0.80, 1.25, value=1.0, step=0.02, label="Vel. B", visible=False)
 
+                with gr.Accordion("Paso D · Dirección Expresiva y Reparto (para guiones con {N}, {G}, {S}, {C}, {M}, {CH}, {AU}, {Q}, {B})", open=True):
+                    gr.Markdown(
+                        "Cuando cargas un **Guion Expresivo** (como `CRINGE — Guiones T1.docx`), el motor ignora automáticamente las líneas en negrita "
+                        "(`SFX`, `⏱`, `Ficha`, `Índice`), respeta `[p]` (1.5 s), `[pp]` (3.5 s), `[ppp]` (5.5 s) y cambia de registro/voz en cada `{TAG}`."
+                    )
+                    with gr.Row():
+                        prod_cast_mode = gr.Dropdown(
+                            label="Modo de reparto para guiones dramatizados",
+                            choices=CAST_MODE_CHOICES,
+                            value="multicast",
+                        )
+                        prod_apply_dsp = gr.Checkbox(
+                            label="Activar modelado acústico por registro ({G} -2 st, {C} -3 st nasal, {S} susurro, distancia)",
+                            value=True,
+                        )
+                    with gr.Row():
+                        prod_fan_fx = gr.Checkbox(
+                            label="Añadir fondo sutil de ventilador + clac exacto cada 11 s (procedimental, sube por episodio)",
+                            value=False,
+                        )
+                        prod_fan_db = gr.Slider(
+                            -40, -26, value=-34, step=1,
+                            label="Nivel inicial del ventilador (dB, más negativo = más sutil)",
+                        )
+                    with gr.Accordion("Voces clonadas personalizadas por personaje (opcional — por defecto usa reparto automático)", open=False):
+                        with gr.Row():
+                            cast_ref_c = gr.Dropdown(label="{C} Voz Cringe (opcional)", choices=initial_cast_refs, value="Automático (reparto inteligente)")
+                            cast_ref_m = gr.Dropdown(label="{M} Marisol (opcional)", choices=initial_cast_refs, value="Automático (reparto inteligente)")
+                            cast_ref_ch = gr.Dropdown(label="{CH} Señora Chela (opcional)", choices=initial_cast_refs, value="Automático (reparto inteligente)")
+                        with gr.Row():
+                            cast_ref_au = gr.Dropdown(label="{AU} Don Aurelio (opcional)", choices=initial_cast_refs, value="Automático (reparto inteligente)")
+                            cast_ref_q = gr.Dropdown(label="{Q} Señor Quispe (opcional)", choices=initial_cast_refs, value="Automático (reparto inteligente)")
+                            cast_ref_b = gr.Dropdown(label="{B} Doctor Benavides (opcional)", choices=initial_cast_refs, value="Automático (reparto inteligente)")
+
                 chapters_table = gr.Dataframe(
-                    headers=["#", "Capítulo", "Palabras", "Voz asignada", "Estado en Drive"],
+                    headers=["#", "Capítulo / Episodio", "Palabras", "Voz / Registros", "Estado en Drive"],
                     datatype=["number", "str", "number", "str", "str"],
                     interactive=False,
-                    label="Mapa de capítulos detectados",
+                    label="Mapa de capítulos / episodios detectados",
                 )
 
                 with gr.Row():
@@ -674,12 +770,25 @@ def build_studio_app(workspace_root: Optional[str] = None) -> gr.Blocks:
 
                 def _apply_loaded_work(work: LoadedWork, v_mode: str, b_ch_str: str):
                     total_words = sum(c.word_count for c in work.chapters)
-                    est_mins = max(1, round(total_words / 145))
+                    is_dramatic = any(c.is_dramatic_script for c in work.chapters)
+                    wpm = 108 if is_dramatic else 145
+                    est_mins = max(1, round(total_words / wpm))
+                    all_tags = []
+                    for c in work.chapters:
+                        for tg in c.detected_tags:
+                            if tg not in all_tags:
+                                all_tags.append(tg)
+                    dramatic_badge = (
+                        f"\n\n**Modo Guion Expresivo activado automáticamente** · Etiquetas detectadas: "
+                        f"`{'`, `'.join('{' + t + '}' for t in all_tags)}` · Pausas `[p]/[pp]/[ppp]` activas · Líneas en negrita (SFX/⏱) omitidas al hablar."
+                        if is_dramatic
+                        else ""
+                    )
                     warn_txt = ("\n\n> " + " ".join(work.warnings)) if work.warnings else ""
                     summary = (
                         f"**Obra cargada:** {work.metadata.title} · {work.source_summary}\n\n"
-                        f"**Total:** {len(work.chapters)} capítulos · ~{total_words:,} palabras · "
-                        f"duración estimada ~{est_mins} min.{warn_txt}"
+                        f"**Total:** {len(work.chapters)} episodios/capítulos · ~{total_words:,} palabras habladas · "
+                        f"duración estimada ~{est_mins} min.{dramatic_badge}{warn_txt}"
                     )
                     rows = _format_chapters_table(work.chapters, work.output_dir, v_mode, b_ch_str)
                     return (
@@ -692,6 +801,7 @@ def build_studio_app(workspace_root: Optional[str] = None) -> gr.Blocks:
                         work.discovered_cover,
                         rows,
                         str(work.output_dir),
+                        gr.update(value=not is_dramatic),
                     )
 
                 def _load_from_drive(brand, proj, work_name, chosen_file, v_mode, b_ch_str):
@@ -762,10 +872,10 @@ def build_studio_app(workspace_root: Optional[str] = None) -> gr.Blocks:
                 pkg_status = gr.Markdown("")
                 pkg_zip_file = gr.File(label="Descargar Paquete Comercial (.zip)")
 
-            # Enlazar botones de carga de Tab 2 (actualizan también pkg_dir_input de Tab 3)
+            # Enlazar botones de carga de Tab 2 (actualizan también pkg_dir_input de Tab 3 y prod_read_titles)
             load_outputs = [
                 loaded_work_state, load_summary, meta_title, meta_author,
-                meta_brand, meta_output_dir, meta_cover, chapters_table, pkg_dir_input,
+                meta_brand, meta_output_dir, meta_cover, chapters_table, pkg_dir_input, prod_read_titles,
             ]
             drv_load_btn.click(
                 _load_from_drive,
@@ -790,6 +900,8 @@ def build_studio_app(workspace_root: Optional[str] = None) -> gr.Blocks:
                 a_eng, a_ckpt, a_kk, a_pp, a_ref_drv, a_ref_up, a_exag, a_cfg, a_temp, a_spd,
                 v_mode, b_ch_str,
                 b_eng, b_ckpt, b_kk, b_pp, b_ref_drv, b_ref_up, b_exag, b_cfg, b_temp, b_spd,
+                cast_mode, apply_dsp, fan_fx, fan_db,
+                c_ref_c, c_ref_m, c_ref_ch, c_ref_au, c_ref_q, c_ref_b,
                 range_str,
                 progress=gr.Progress(track_tqdm=False),
             ):
@@ -799,6 +911,7 @@ def build_studio_app(workspace_root: Optional[str] = None) -> gr.Blocks:
                 out_dir = Path(out_dir_str.strip()) if out_dir_str and out_dir_str.strip() else work_obj.output_dir
                 voice_a = _build_voice_spec(a_eng, a_ckpt, a_kk, a_pp, a_ref_up, a_ref_drv, a_exag, a_cfg, a_temp, a_spd)
                 voice_b = _build_voice_spec(b_eng, b_ckpt, b_kk, b_pp, b_ref_up, b_ref_drv, b_exag, b_cfg, b_temp, b_spd)
+                custom_cast = _build_custom_cast_map(voice_a, c_ref_c, c_ref_m, c_ref_ch, c_ref_au, c_ref_q, c_ref_b)
 
                 ch_voices: Dict[int, VoiceSpec] = {}
                 if v_mode == "alternate":
@@ -835,6 +948,11 @@ def build_studio_app(workspace_root: Optional[str] = None) -> gr.Blocks:
                     resume=resume_flag,
                     read_titles_aloud=read_titles,
                     expand_numbers=expand_nums,
+                    cast_mode=cast_mode,
+                    custom_character_voices=custom_cast,
+                    apply_register_dsp=apply_dsp,
+                    add_fan_ambience=fan_fx,
+                    fan_base_level_db=float(fan_db),
                     progress_cb=_cb,
                 )
 
@@ -842,8 +960,8 @@ def build_studio_app(workspace_root: Optional[str] = None) -> gr.Blocks:
                 last_audio = str(report.tracks[-1].path) if report.tracks else None
                 log_md = (
                     f"### Producción completada en `{out_dir}`\n"
-                    f"- **Capítulos generados ahora:** {report.generated_count}\n"
-                    f"- **Capítulos reanudados (ya existían en Drive):** {report.resumed_count}\n"
+                    f"- **Capítulos / episodios generados ahora:** {report.generated_count}\n"
+                    f"- **Reanudados (ya existían en Drive):** {report.resumed_count}\n"
                     f"- **Duración total acumulada:** {format_duration(report.total_duration_sec)}\n"
                     f"- **Archivos auxiliares guardados:** `lista_de_pistas.txt` y `guion_locucion.txt`\n\n"
                     f"Ve a la pestaña **3. Paquete Comercial (.zip + Reproductor HTML5)** para empaquetar tu audiolibro listo para vender."
@@ -858,6 +976,8 @@ def build_studio_app(workspace_root: Optional[str] = None) -> gr.Blocks:
                     p_a_engine, p_a_ckpt, p_a_kokoro, p_a_piper, p_a_ref_drv, p_a_ref_up, p_a_exag, p_a_cfg, p_a_temp, p_a_spd,
                     voice_mode, voice_b_chapters,
                     p_b_engine, p_b_ckpt, p_b_kokoro, p_b_piper, p_b_ref_drv, p_b_ref_up, p_b_exag, p_b_cfg, p_b_temp, p_b_spd,
+                    prod_cast_mode, prod_apply_dsp, prod_fan_fx, prod_fan_db,
+                    cast_ref_c, cast_ref_m, cast_ref_ch, cast_ref_au, cast_ref_q, cast_ref_b,
                     chapter_range_input,
                 ],
                 outputs=[chapters_table, prod_log, prod_preview_audio, pkg_dir_input],

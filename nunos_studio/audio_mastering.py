@@ -87,24 +87,173 @@ def apply_anticlick_fades(segment: AudioSegment, fade_in_ms: int = 12, fade_out_
     return segment.fade_in(fi).fade_out(fo)
 
 
+def apply_vocal_register_dsp(
+    segment: AudioSegment,
+    pitch_semitones: float = 0.0,
+    tempo: float = 1.0,
+    gain_db: float = 0.0,
+    dsp_style: str = "none",
+    spatial_fx: str = "",
+) -> AudioSegment:
+    """Aplica modelado acústico de estudio por registro vocal ({G}, {S}, {R}, {A}, {C}, etc.).
+
+    Usa filtros nativos de ffmpeg (sin dependencias externas) para:
+    - Cambio de tono en semitonos (ej. -3 st para Voz Cringe o -2 st para Grave).
+    - Ajuste suave de tempo para motores sin parámetro nativo de velocidad (Chatterbox).
+    - Texturas acústicas: susurro íntimo, voz nasal/gangosa Cringe, poseído, distancia/rejilla.
+    """
+    needs_pitch = abs(pitch_semitones) >= 0.15
+    needs_tempo = abs(tempo - 1.0) >= 0.03
+    needs_style = dsp_style not in ("", "none")
+    needs_spatial = spatial_fx in ("distant", "metallic")
+    needs_gain = abs(gain_db) >= 0.2
+
+    if not (needs_pitch or needs_tempo or needs_style or needs_spatial or needs_gain):
+        return segment
+
+    # Si solo requiere ajuste de volumen, pydub es instantáneo
+    if needs_gain and not (needs_pitch or needs_tempo or needs_style or needs_spatial):
+        return segment.apply_gain(gain_db)
+
+    sr = segment.frame_rate or 24000
+    filters: List[str] = []
+
+    if needs_pitch:
+        pitch_clamped = max(-6.0, min(6.0, float(pitch_semitones)))
+        ratio = 2.0 ** (pitch_clamped / 12.0)
+        new_sr = max(8000, int(round(sr * ratio)))
+        inv_ratio = max(0.5, min(2.0, 1.0 / ratio))
+        filters.append(f"asetrate={new_sr},aresample={sr},atempo={inv_ratio:.4f}")
+
+    if needs_tempo:
+        t_clamped = max(0.75, min(1.30, float(tempo)))
+        filters.append(f"atempo={t_clamped:.4f}")
+
+    if dsp_style == "deep":
+        filters.append("equalizer=f=160:t=q:w=1.0:g=3.0")
+    elif dsp_style == "whisper":
+        filters.append("highpass=f=220,equalizer=f=4800:t=q:w=1.2:g=3.5,acompressor=threshold=-22dB:ratio=3:attack=5:release=60")
+    elif dsp_style == "possessed":
+        filters.append("equalizer=f=900:t=q:w=2.0:g=3.0,aecho=0.8:0.72:35:0.18")
+    elif dsp_style == "cringe":
+        # Nasal/gangoso + ligera caja resonante + distancia inquietante
+        filters.append("equalizer=f=1150:t=q:w=1.8:g=5.5,equalizer=f=520:t=q:w=1.4:g=2.5,aecho=0.8:0.7:45:0.16")
+    elif dsp_style == "warm_elder":
+        filters.append("lowpass=f=6200,equalizer=f=260:t=q:w=1.2:g=2.0")
+    elif dsp_style == "strong":
+        filters.append("acompressor=threshold=-16dB:ratio=2.5:attack=4:release=50")
+
+    if spatial_fx == "distant":
+        filters.append("highpass=f=240,lowpass=f=2600,aecho=0.8:0.7:65:0.22,volume=-3.5dB")
+    elif spatial_fx == "metallic":
+        filters.append("highpass=f=420,lowpass=f=3200,equalizer=f=1800:t=q:w=1.5:g=4.0")
+
+    if needs_gain:
+        filters.append(f"volume={gain_db:+.1f}dB")
+
+    with tempfile.TemporaryDirectory(prefix="nunos_dsp_") as tmpdir:
+        in_wav = Path(tmpdir) / "in.wav"
+        out_wav = Path(tmpdir) / "out.wav"
+        segment.export(in_wav, format="wav")
+        cmd = [
+            "ffmpeg",
+            "-y",
+            "-i",
+            str(in_wav),
+            "-af",
+            ",".join(filters),
+            "-ar",
+            str(sr),
+            "-ac",
+            "1",
+            "-c:a",
+            "pcm_s16le",
+            str(out_wav),
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode == 0 and out_wav.exists() and out_wav.stat().st_size > 200:
+            return AudioSegment.from_wav(out_wav)
+
+    return segment.apply_gain(gain_db) if needs_gain else segment
+
+
+def mix_procedural_fan_ambience(
+    track: AudioSegment,
+    level_db: float = -32.0,
+    clac_interval_sec: float = 11.0,
+) -> AudioSegment:
+    """Mezcla opcional de cama sutil de ventilador + clac mecánico exacto cada 11 s (100 % libre de derechos)."""
+    sr = track.frame_rate or 24000
+    total_sec = len(track) / 1000.0
+    if total_sec < 1.5:
+        return track
+
+    # Generar un bucle limpio de exactamente 11.000 s (zumbido motor + aire suave + clac)
+    n_loop = int(round(sr * clac_interval_sec))
+    t = np.arange(n_loop, dtype=np.float32) / float(sr)
+
+    # Zumbido suave de motor de ventilador (118 Hz + armónico 236 Hz + ligera oscilación)
+    lfo = 1.0 + 0.08 * np.sin(2.0 * np.pi * 0.45 * t)
+    hum = (0.35 * np.sin(2.0 * np.pi * 118.0 * t) + 0.14 * np.sin(2.0 * np.pi * 236.0 * t)) * lfo
+
+    # Ruido de aire filtrado por media móvil (sonido cálido, nada áspero)
+    rng = np.random.default_rng(11)
+    white = rng.standard_normal(n_loop).astype(np.float32)
+    kernel = np.ones(18, dtype=np.float32) / 18.0
+    air = np.convolve(white, kernel, mode="same") * 0.55
+
+    loop = hum + air
+
+    # Pequeño "clac" mecánico exacto al segundo 10.75 del ciclo (15 ms de pulso amortiguado)
+    clac_len = int(sr * 0.018)
+    clac_pos = max(0, n_loop - int(sr * 0.25))
+    tc = np.arange(clac_len, dtype=np.float32) / float(sr)
+    clac_wave = np.exp(-tc * 240.0) * (
+        0.9 * np.sin(2.0 * np.pi * 1450.0 * tc) + 0.5 * np.sin(2.0 * np.pi * 2900.0 * tc)
+    )
+    if clac_pos + clac_len < n_loop:
+        loop[clac_pos : clac_pos + clac_len] += clac_wave.astype(np.float32) * 0.65
+
+    # Normalizar el bucle y convertirlo a AudioSegment repetido
+    peak = float(np.max(np.abs(loop))) or 1.0
+    loop = (loop / peak) * 0.35
+    loop_seg = numpy_to_audiosegment(loop, sr, target_sr=sr).apply_gain(level_db)
+
+    repeats = int(total_sec // clac_interval_sec) + 2
+    bed = (loop_seg * repeats)[: len(track)]
+    bed = bed.fade_in(1200).fade_out(1500)
+    return track.overlay(bed)
+
+
 def assemble_prosodic_track(
     rendered_segments: List[Tuple[ProsodySegment, Optional[np.ndarray], int]],
     intro_silence_ms: int = 350,
     outro_silence_ms: int = 900,
     assembly_sr: int = 24000,
+    segment_dsp_specs: Optional[List[Optional[dict]]] = None,
 ) -> AudioSegment:
-    """Ensambla todos los segmentos con pausas reales, recorte de silencios y fades anti-clic."""
+    """Ensambla todos los segmentos con pausas reales, DSP vocal por registro, recorte y fades."""
     pieces: List[AudioSegment] = []
     if intro_silence_ms > 0:
         pieces.append(AudioSegment.silent(duration=intro_silence_ms, frame_rate=assembly_sr))
 
-    for seg_meta, audio_arr, sr in rendered_segments:
+    for idx, (seg_meta, audio_arr, sr) in enumerate(rendered_segments):
         if seg_meta.pause_before_ms > 0:
             pieces.append(AudioSegment.silent(duration=seg_meta.pause_before_ms, frame_rate=assembly_sr))
 
         if seg_meta.kind != "scene_break" and audio_arr is not None and audio_arr.size > 0:
             clip = numpy_to_audiosegment(audio_arr, sr, target_sr=assembly_sr)
             clip = trim_dead_silence(clip)
+            dsp = segment_dsp_specs[idx] if (segment_dsp_specs and idx < len(segment_dsp_specs)) else None
+            if dsp:
+                clip = apply_vocal_register_dsp(
+                    clip,
+                    pitch_semitones=float(dsp.get("pitch_semitones", 0.0)),
+                    tempo=float(dsp.get("tempo", 1.0)),
+                    gain_db=float(dsp.get("gain_db", 0.0)),
+                    dsp_style=str(dsp.get("dsp_style", "none")),
+                    spatial_fx=str(dsp.get("spatial_fx", "")),
+                )
             clip = apply_anticlick_fades(clip)
             pieces.append(clip)
 
